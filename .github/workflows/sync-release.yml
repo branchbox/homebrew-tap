@@ -1,0 +1,102 @@
+name: Check BranchBox release
+
+on:
+  schedule:
+    - cron: '23 7 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/sync-release.yml'
+      - '.github/scripts/sync_release.py'
+      - '.github/scripts/test_sync_release.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tap-release-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'branchbox/homebrew-tap' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      changed: ${{ steps.sync.outputs.changed }}
+      version: ${{ steps.sync.outputs.version }}
+      checksum: ${{ steps.sync.outputs.checksum }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Replay the two historical formula revisions and test refusal paths
+        if: github.event_name == 'pull_request'
+        run: python3 -B .github/scripts/test_sync_release.py -v
+      - name: Inspect the public stable release
+        id: sync
+        run: |
+          python3 -B .github/scripts/sync_release.py plan
+          git diff --check
+          git diff -- Formula/branchbox.rb
+      - name: Record manual fallback
+        if: steps.sync.outputs.changed == 'true' && vars.BRANCHBOX_TAP_DRAFTS != 'enabled'
+        run: echo 'Review the formula diff and use the manual update in docs/HOMEBREW_AUTOMATION.md.' >> "$GITHUB_STEP_SUMMARY"
+
+  validate:
+    needs: plan
+    if: github.event_name != 'schedule' || needs.plan.outputs.changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {check: audit, os: macos-latest}
+          - {check: arm64, os: macos-latest}
+          - {check: x86_64, os: macos-15-intel}
+    name: Verify proposal (${{ matrix.check }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      PLANNED_SHA256: ${{ needs.plan.outputs.checksum }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      CHECK: ${{ matrix.check }}
+    steps:
+      - uses: Homebrew/actions/setup-homebrew@adc387859055a3361ce97cd8b835d79563269a3f # 2026.12.21.1
+      - name: Reproduce the exact formula on the tested tap revision
+        run: |
+          tap="$(brew --repository)/Library/Taps/branchbox/homebrew-tap"
+          test "$(git -C "$tap" rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B .github/scripts/sync_release.py verify
+          echo "$PLANNED_SHA256  $tap/Formula/branchbox.rb" | shasum -a 256 -c -
+      - name: Audit the candidate
+        if: matrix.check == 'audit'
+        run: brew audit --strict --online --except=version branchbox/tap/branchbox
+      - name: Install and check architecture and version
+        if: matrix.check != 'audit'
+        run: |
+          brew install branchbox/tap/branchbox
+          lipo "$(command -v branchbox)" -verify_arch "$CHECK"
+          branchbox --version
+          test "$(branchbox --version)" = "branchbox $VERSION"
+
+  propose:
+    needs: [plan, validate]
+    if: >-
+      github.repository == 'branchbox/homebrew-tap' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      needs.plan.outputs.changed == 'true' && vars.BRANCHBOX_TAP_DRAFTS == 'enabled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Recheck the public release and open one formula-only draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLANNED_SHA256: ${{ needs.plan.outputs.checksum }}
+        run: python3 -B .github/scripts/sync_release.py propose

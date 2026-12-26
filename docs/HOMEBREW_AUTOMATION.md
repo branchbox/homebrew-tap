@@ -2,7 +2,38 @@
 
 This document provides instructions for integrating automated Homebrew formula updates into your release workflow.
 
-## Overview
+## Tap-owned release check (pilot)
+
+[Check BranchBox release](../.github/workflows/sync-release.yml) polls the public
+`branchbox/branchbox` stable release daily after this workflow lands on main.
+For a delayed or disabled schedule, run **Actions → Check BranchBox release → Run workflow** on
+`main`, or use `gh workflow run sync-release.yml --ref main` in this tap. There are no source,
+version or ref inputs. A current version with matching hashes leaves the formula unchanged.
+A changed checksum at the same version, rollback, nonstable release, incomplete asset set or
+duplicate checksum stops the run for review.
+
+For an update, the plan verifies all four archives against GitHub's digests and the published
+checksum manifest. It prints the diff and the candidate formula's SHA-256. The initiating run
+audits the same bytes and installs the Mac archives on Intel and Apple silicon. Manual and pilot
+PR runs also exercise these checks on a no-op. A changing release between jobs stops the run.
+
+**Default to manual review.** This pilot leaves the source release job and credentials in place.
+The tap currently disallows workflow-created PRs. Keep `BRANCHBOX_TAP_DRAFTS` unset. On a clean
+branch from current main, run `python3 -B .github/scripts/sync_release.py plan`. This writes only
+`Formula/branchbox.rb` when needed. Compare the diff and SHA-256 with the passing run, then open
+a regular reviewed PR containing that file alone. If an update branch or PR already exists,
+review it before doing anything else.
+
+The optional draft job is limited to scheduled or manually dispatched main runs with
+`BRANCHBOX_TAP_DRAFTS=enabled`, and requires separate repository policy support. It uses only
+the tap's job token and creates a new versioned branch. It cannot replace an existing branch.
+A rejected PR request may leave a branch for manual review. The job never approves or merges.
+Token-created PRs can require approval to run downstream checks. Keep independent PR checks and
+branch rules intact. If unattended PR checks become essential, evaluate a tap-only GitHub App
+with short-lived contents and PR write access. Keep manual review until a real update proves the
+full path.
+
+## Existing source release workflow
 
 When you publish a new release, the workflow will automatically:
 1. Download the macOS binary checksums from GitHub Releases
