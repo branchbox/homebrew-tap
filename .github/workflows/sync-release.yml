@@ -26,6 +26,7 @@ jobs:
       changed: ${{ steps.sync.outputs.changed }}
       version: ${{ steps.sync.outputs.version }}
       checksum: ${{ steps.sync.outputs.checksum }}
+      hashes: ${{ steps.sync.outputs.hashes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,9 +34,13 @@ jobs:
           persist-credentials: false
       - name: Replay the two historical formula revisions and test refusal paths
         if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python3 -B .github/scripts/test_sync_release.py -v
       - name: Inspect the public stable release
         id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 -B .github/scripts/sync_release.py plan
           git diff --check
@@ -60,6 +65,7 @@ jobs:
     env:
       PLANNED_SHA256: ${{ needs.plan.outputs.checksum }}
       VERSION: ${{ needs.plan.outputs.version }}
+      PLANNED_HASHES: ${{ needs.plan.outputs.hashes }}
       CHECK: ${{ matrix.check }}
     steps:
       - uses: Homebrew/actions/setup-homebrew@adc387859055a3361ce97cd8b835d79563269a3f # 2026.12.21.1

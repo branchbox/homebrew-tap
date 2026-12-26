@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.request import urlopen
 
 SOURCE = "https://github.com/branchbox/branchbox/releases"
-LATEST = "https://api.github.com/repos/branchbox/branchbox/releases/latest"
+RELEASES = "repos/branchbox/branchbox/releases/"
 TAP = "branchbox/homebrew-tap"
 FORMULA = Path("Formula/branchbox.rb")
 VERSION = r"(?:0|[1-9][0-9]*)"
@@ -30,6 +30,13 @@ def download(url, limit=524288):
         data = response.read(limit + 1)
     require(len(data) <= limit, "oversized release response")
     return data
+
+
+def metadata(fixture=False):
+    endpoint = RELEASES + ("tags/v0.14.0" if fixture else "latest")
+    if os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("GH_TOKEN"):
+        return json.loads(subprocess.check_output(["gh", "api", "--hostname", "github.com", endpoint]))
+    return json.loads(download("https://api.github.com/" + endpoint))
 
 
 def sha(data):
@@ -67,6 +74,8 @@ def release(metadata, fetch=download):
 
 
 def render(text, version, hashes):
+    require(re.fullmatch(SEMVER, version) and len(hashes) == len(TARGETS)
+            and all(re.fullmatch(HEX, digest) for digest in hashes), "invalid planned release")
     require(re.findall(r"^  on_(\w+) do$", text, re.M) == ["macos", "linux"],
             "unexpected platform blocks")
     current, = re.findall(r'^  version "(' + SEMVER + ')"$', text, re.M)
@@ -75,7 +84,6 @@ def render(text, version, hashes):
     require(len(re.findall(r"^\s*(?:version|url|sha256) ", text, re.M)) == 9,
             "unexpected formula fields")
     result = text.replace(f'  version "{current}"', f'  version "{version}"', 1)
-    require(len(hashes) == len(TARGETS), "missing platform hash")
     for target, digest in zip(TARGETS, hashes):
         url = SOURCE + "/download/v#{version}/branchbox-#{version}-" + target + ".tar.gz"
         cpu = "intel" if target.startswith("x86_64") else "arm"
@@ -132,7 +140,10 @@ def main(mode):
                 and os.getenv("GITHUB_EVENT_NAME") in ("schedule", "workflow_dispatch"),
                 "only trusted default-branch runs can propose")
     require(not FORMULA.is_symlink(), "unexpected formula symlink")
-    version, hashes = release(json.loads(download(LATEST)))
+    if mode == "verify":
+        version, hashes = os.environ["VERSION"], os.environ["PLANNED_HASHES"].split(",")
+    else:
+        version, hashes = release(metadata())
     current = FORMULA.read_text()
     candidate = render(current, version, hashes)
     checksum = sha(candidate.encode())
@@ -145,6 +156,7 @@ def main(mode):
         if os.getenv("GITHUB_OUTPUT"):
             with open(os.environ["GITHUB_OUTPUT"], "a") as out:
                 print(f"changed={str(changed).lower()}\nversion={version}\nchecksum={checksum}", file=out)
+                print("hashes=" + ",".join(hashes), file=out)
     else:
         require(checksum == os.environ["PLANNED_SHA256"], "candidate changed after planning")
     if mode == "propose":

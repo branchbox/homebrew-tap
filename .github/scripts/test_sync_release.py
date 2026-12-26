@@ -1,7 +1,6 @@
-"""Replay the published 0.14.0 snapshot. No GitHub writes or tokens."""
+"""Replay the published 0.14.0 snapshot. All proposal requests are mocked."""
 
 import copy
-import json
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -18,7 +17,7 @@ class Replay(unittest.TestCase):
     def setUpClass(cls):
         cls.old = snapshot("5399b8f3a5a757bd8421224d35f9dd8ea2e54035")
         cls.current = snapshot("db7b328db562eb6df29395fdb061addaeb490f35")
-        cls.meta = json.loads(sync.download(sync.LATEST.replace("latest", "tags/v0.14.0")))
+        cls.meta = sync.metadata(fixture=True)
         cls.manifest = sync.download(sync.SOURCE + "/download/v0.14.0/checksums.txt")
 
     def check(self, meta=None, manifest=None):
@@ -30,6 +29,35 @@ class Replay(unittest.TestCase):
         self.assertEqual(version, "0.14.0")
         self.assertEqual(sync.render(self.current, version, hashes), self.current)
         self.assertEqual(sync.render(self.old, version, hashes), self.current)
+
+    @patch.object(sync, "download")
+    @patch.object(sync.subprocess, "check_output", return_value=b"{}")
+    def test_metadata_uses_fixed_public_api_in_actions(self, command, download):
+        with patch.dict(sync.os.environ, {"GITHUB_ACTIONS": "true", "GH_TOKEN": "mock"}, clear=True):
+            for fixture, path in ((False, "latest"), (True, "tags/v0.14.0")):
+                sync.metadata(fixture)
+                command.assert_called_with(["gh", "api", "--hostname", "github.com",
+                                            "repos/branchbox/branchbox/releases/" + path])
+        download.assert_not_called()
+
+    @patch.object(sync, "metadata")
+    @patch.object(sync, "FORMULA")
+    def test_verify_uses_only_the_validated_plan(self, formula, metadata):
+        version, hashes = self.check()
+        formula.is_symlink.return_value = False
+        formula.read_text.return_value = self.old
+        env = dict(VERSION=version, PLANNED_HASHES=",".join(hashes),
+                   PLANNED_SHA256=sync.sha(self.current.encode()))
+        for change in (dict(VERSION="1.0.0\n"), dict(PLANNED_HASHES=",".join(hashes[:-1])),
+                       dict(PLANNED_HASHES=",".join(hashes[:-1] + ["x" * 64])),
+                       dict(PLANNED_SHA256="0" * 64)):
+            with patch.dict(sync.os.environ, {**env, **change}, clear=True), self.assertRaises(ValueError):
+                sync.main("verify")
+        formula.write_text.assert_not_called()
+        with patch.dict(sync.os.environ, env, clear=True):
+            sync.main("verify")
+        formula.write_text.assert_called_once_with(self.current)
+        metadata.assert_not_called()
 
     def test_reject_nonstable_or_unpublished(self):
         for bad in (dict(draft=True), dict(prerelease=True), dict(published_at=None),

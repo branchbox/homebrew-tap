@@ -15,7 +15,10 @@ duplicate checksum stops the run for review.
 For an update, the plan verifies all four archives against GitHub's digests and the published
 checksum manifest. It prints the diff and the candidate formula's SHA-256. The initiating run
 audits the same bytes and installs the Mac archives on Intel and Apple silicon. Manual and pilot
-PR runs also exercise these checks on a no-op. A changing release between jobs stops the run.
+PR runs also exercise these checks on a no-op. The plan uses the tap's read-only job token for
+GitHub release metadata. Downloads are public. Mac jobs reconstruct the planned formula from the
+version and four hashes, and verify its SHA-256 without repeating the API lookup. The optional
+writer reloads the stable release and refuses to submit a changed candidate.
 
 **Default to manual review.** This pilot leaves the source release job and credentials in place.
 The tap currently disallows workflow-created PRs. Keep `BRANCHBOX_TAP_DRAFTS` unset. On a clean
