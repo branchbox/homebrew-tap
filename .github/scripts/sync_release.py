@@ -102,8 +102,15 @@ def api(endpoint, **fields):
 def propose(base, version, formula):
     branch = f"automation/branchbox-v{version}"
     require(api("git/ref/heads/main")["object"]["sha"] == base, "tap main advanced")
-    require(not api(f"pulls?state=open&head=branchbox:{branch}")
-            and not api(f"git/matching-refs/heads/{branch}"), "proposal already exists")
+    # A maintainer can already be updating the formula on a differently named branch.
+    pulls = api("pulls?state=open&base=main&per_page=100")
+    require(len(pulls) < 100, "review open PRs manually before proposing")
+    for pull in pulls:
+        files = api(f"pulls/{int(pull['number'])}/files?per_page=100")
+        require(len(files) < 100 and all(str(FORMULA) not in
+                (item["filename"], item.get("previous_filename")) for item in files),
+                "pending formula change or incomplete PR file list")
+    require(not api(f"git/matching-refs/heads/{branch}"), "proposal already exists")
     title = f"chore: update formula to v{version}"
     parent = api(f"git/commits/{base}")["tree"]["sha"]
     tree = api("git/trees", base_tree=parent, tree=[
@@ -119,6 +126,11 @@ def propose(base, version, formula):
 
 def main(mode):
     require(mode in ("plan", "verify", "propose"), "unknown mode")
+    if mode == "propose":
+        require(os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("GH_TOKEN")
+                and os.getenv("GITHUB_REPOSITORY") == TAP and os.getenv("GITHUB_REF") == "refs/heads/main"
+                and os.getenv("GITHUB_EVENT_NAME") in ("schedule", "workflow_dispatch"),
+                "only trusted default-branch runs can propose")
     require(not FORMULA.is_symlink(), "unexpected formula symlink")
     version, hashes = release(json.loads(download(LATEST)))
     current = FORMULA.read_text()
@@ -136,9 +148,6 @@ def main(mode):
     else:
         require(checksum == os.environ["PLANNED_SHA256"], "candidate changed after planning")
     if mode == "propose":
-        require(os.environ["GITHUB_REPOSITORY"] == TAP and os.environ["GITHUB_REF"] == "refs/heads/main"
-                and os.environ["GITHUB_EVENT_NAME"] in ("schedule", "workflow_dispatch"),
-                "only trusted default-branch runs can propose")
         if changed:
             propose(os.environ["GITHUB_SHA"], version, candidate)
     elif changed:
