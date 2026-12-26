@@ -11,7 +11,6 @@ from urllib.request import urlopen
 
 SOURCE = "https://github.com/branchbox/branchbox/releases"
 RELEASES = "repos/branchbox/branchbox/releases/"
-TAP = "branchbox/homebrew-tap"
 FORMULA = Path("Formula/branchbox.rb")
 VERSION = r"(?:0|[1-9][0-9]*)"
 SEMVER = rf"{VERSION}\.{VERSION}\.{VERSION}"
@@ -100,45 +99,8 @@ def verify_archives(version, hashes, fetch=download):
         require(sha(fetch(url, 64 * 1024 * 1024)) == digest, f"{target} archive digest mismatch")
 
 
-def api(endpoint, **fields):
-    cmd = ["gh", "api", "--hostname", "github.com", f"repos/{TAP}/{endpoint}"]
-    if fields:
-        cmd.extend(["--method", "POST", "--input", "-"])
-    return json.loads(subprocess.check_output(cmd, input=json.dumps(fields).encode() if fields else None))
-
-
-def propose(base, version, formula):
-    branch = f"automation/branchbox-v{version}"
-    require(api("git/ref/heads/main")["object"]["sha"] == base, "tap main advanced")
-    # A maintainer can already be updating the formula on a differently named branch.
-    pulls = api("pulls?state=open&base=main&per_page=100")
-    require(len(pulls) < 100, "review open PRs manually before proposing")
-    for pull in pulls:
-        files = api(f"pulls/{int(pull['number'])}/files?per_page=100")
-        require(len(files) < 100 and all(str(FORMULA) not in
-                (item["filename"], item.get("previous_filename")) for item in files),
-                "pending formula change or incomplete PR file list")
-    require(not api(f"git/matching-refs/heads/{branch}"), "proposal already exists")
-    title = f"chore: update formula to v{version}"
-    parent = api(f"git/commits/{base}")["tree"]["sha"]
-    tree = api("git/trees", base_tree=parent, tree=[
-        dict(path=str(FORMULA), mode="100644", type="blob", content=formula)
-    ])
-    commit = api("git/commits", message=title, tree=tree["sha"], parents=[base])
-    # Create only. Neither an existing proposal nor main can be moved by this request.
-    api("git/refs", ref=f"refs/heads/{branch}", sha=commit["sha"])
-    pr = api("pulls", head=branch, base="main", title=title, draft=True,
-             body=f"[Stable release]({SOURCE}/tag/v{version}). Review all independent tap checks before merging.")
-    print(pr["html_url"])
-
-
 def main(mode):
-    require(mode in ("plan", "verify", "propose"), "unknown mode")
-    if mode == "propose":
-        require(os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("GH_TOKEN")
-                and os.getenv("GITHUB_REPOSITORY") == TAP and os.getenv("GITHUB_REF") == "refs/heads/main"
-                and os.getenv("GITHUB_EVENT_NAME") in ("schedule", "workflow_dispatch"),
-                "only trusted default-branch runs can propose")
+    require(mode in ("plan", "verify"), "unknown mode")
     require(not FORMULA.is_symlink(), "unexpected formula symlink")
     if mode == "verify":
         version, hashes = os.environ["VERSION"], os.environ["PLANNED_HASHES"].split(",")
@@ -150,7 +112,7 @@ def main(mode):
     changed = current != candidate
     print(f"v{version} changed={changed} formula_sha256={checksum}")
     if mode == "plan":
-        if changed or os.getenv("GITHUB_EVENT_NAME") == "pull_request":
+        if changed or os.getenv("GITHUB_EVENT_NAME") in ("pull_request", "workflow_dispatch"):
             verify_archives(version, hashes)
             print("Verified all four public Homebrew archives")
         if os.getenv("GITHUB_OUTPUT"):
@@ -159,10 +121,7 @@ def main(mode):
                 print("hashes=" + ",".join(hashes), file=out)
     else:
         require(checksum == os.environ["PLANNED_SHA256"], "candidate changed after planning")
-    if mode == "propose":
-        if changed:
-            propose(os.environ["GITHUB_SHA"], version, candidate)
-    elif changed:
+    if changed:
         FORMULA.write_text(candidate)
 
 

@@ -1,4 +1,4 @@
-"""Replay the published 0.14.0 snapshot. All proposal requests are mocked."""
+"""Replay the public 0.14.0 release against two historical formulas."""
 
 import copy
 import subprocess
@@ -104,51 +104,30 @@ class Replay(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sync.render(bad, version, hashes)
 
-    @patch.object(sync, "api")
-    def test_no_privileged_calls_off_main_or_without_job_identity(self, api):
-        env = dict(GITHUB_ACTIONS="true", GITHUB_REPOSITORY=sync.TAP, GH_TOKEN="mock",
-                   GITHUB_REF="refs/heads/main", GITHUB_EVENT_NAME="schedule")
-        for override in (dict(GITHUB_EVENT_NAME="pull_request"), dict(GH_TOKEN=""),
-                         dict(GITHUB_REPOSITORY="fork/tap"), dict(GITHUB_REF="refs/heads/other")):
-            with patch.dict(sync.os.environ, {**env, **override}, clear=True):
-                with self.assertRaisesRegex(ValueError, "trusted default-branch"):
-                    sync.main("propose")
-        api.assert_not_called()
+    @patch.object(sync, "metadata")
+    @patch.object(sync, "FORMULA")
+    def test_no_proposal_mode(self, formula, metadata):
+        with self.assertRaisesRegex(ValueError, "unknown mode"):
+            sync.main("propose")
+        metadata.assert_not_called()
+        formula.write_text.assert_not_called()
 
-    @patch.object(sync, "api")
-    def test_existing_pr_branch_or_moved_main_cannot_write(self, api):
-        for responses in ([{"object": {"sha": "stale"}}],
-                          [{"object": {"sha": "base"}}, [{"number": 1}], [{"filename": str(sync.FORMULA)}]],
-                          [{"object": {"sha": "base"}}, [], [{"ref": "exists"}]]):
-            api.side_effect = responses
-            with self.assertRaises(ValueError):
-                sync.propose("base", "0.14.0", self.current)
-        self.assertFalse(any(call.kwargs for call in api.call_args_list))
-
-    @patch.object(sync, "api")
-    def test_manual_rename_or_truncated_pr_list_cannot_write(self, api):
-        renamed = {"filename": "new.rb", "previous_filename": "Formula/branchbox.rb"}
-        for responses in ([[{"number": 5}], [renamed]], [[{}] * 100],
-                          [[{"number": 5}], [{"filename": "README.md"}] * 100]):
-            api.side_effect = [{"object": {"sha": "base"}}, *responses]
-            with self.assertRaises(ValueError):
-                sync.propose("base", "0.14.0", self.current)
-        self.assertFalse(any(call.kwargs for call in api.call_args_list))
-
-    @patch.object(sync, "api")
-    def test_draft_proposal_changes_only_formula(self, api):
-        api.side_effect = [{"object": {"sha": "base"}}, [{"number": 5}], [{"filename": "README.md"}],
-                           [], {"tree": {"sha": "original"}},
-                           {"sha": "tree"}, {"sha": "commit"}, {}, {"html_url": "mock draft"}]
-        sync.propose("base", "0.14.0", self.current)
-        tree, commit, ref, pr = api.call_args_list[-4:]
-        self.assertEqual(tree.kwargs["base_tree"], "original")
-        self.assertEqual(tree.kwargs["tree"], [dict(path="Formula/branchbox.rb", mode="100644",
-                                                   type="blob", content=self.current)])
-        self.assertEqual(commit.kwargs["parents"], ["base"])
-        self.assertEqual(ref.kwargs, dict(ref="refs/heads/automation/branchbox-v0.14.0", sha="commit"))
-        self.assertEqual(pr.kwargs["base"], "main")
-        self.assertTrue(pr.kwargs["draft"])
+    @patch.object(sync, "verify_archives")
+    @patch.object(sync, "metadata")
+    @patch.object(sync, "FORMULA")
+    def test_noop_schedule_skips_downloads_but_dispatch_checks_archives(self, formula, metadata, verify):
+        metadata.return_value = self.meta
+        formula.is_symlink.return_value = False
+        formula.read_text.return_value = self.current
+        release = self.check()
+        with patch.object(sync, "release", return_value=release):
+            for event in ("schedule", "workflow_dispatch"):
+                with patch.dict(sync.os.environ, {"GITHUB_EVENT_NAME": event}, clear=True):
+                    sync.main("plan")
+                if event == "schedule":
+                    verify.assert_not_called()
+        verify.assert_called_once_with(*release)
+        formula.write_text.assert_not_called()
 
 
 if __name__ == "__main__":

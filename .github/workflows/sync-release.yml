@@ -45,9 +45,23 @@ jobs:
           python3 -B .github/scripts/sync_release.py plan
           git diff --check
           git diff -- Formula/branchbox.rb
-      - name: Record manual fallback
-        if: steps.sync.outputs.changed == 'true' && vars.BRANCHBOX_TAP_DRAFTS != 'enabled'
-        run: echo 'Review the formula diff and use the manual update in docs/HOMEBREW_AUTOMATION.md.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Summarize the release check
+        env:
+          VERSION: ${{ steps.sync.outputs.version }}
+          CHANGED: ${{ steps.sync.outputs.changed }}
+          CHECKSUM: ${{ steps.sync.outputs.checksum }}
+        run: |
+          {
+            echo "Stable BranchBox v$VERSION"
+            echo
+            echo "Formula SHA-256 $CHECKSUM"
+            echo
+            if [[ "$CHANGED" == 'true' ]]; then
+              echo 'Update available. Check the diff and Mac results, then follow docs/HOMEBREW_AUTOMATION.md.'
+            else
+              echo 'The tap already matches this release.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
   validate:
     needs: plan
@@ -85,24 +99,3 @@ jobs:
           lipo "$(command -v branchbox)" -verify_arch "$CHECK"
           branchbox --version
           test "$(branchbox --version)" = "branchbox $VERSION"
-
-  propose:
-    needs: [plan, validate]
-    if: >-
-      github.repository == 'branchbox/homebrew-tap' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-      needs.plan.outputs.changed == 'true' && vars.BRANCHBOX_TAP_DRAFTS == 'enabled'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Recheck the public release and open one formula-only draft
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PLANNED_SHA256: ${{ needs.plan.outputs.checksum }}
-        run: python3 -B .github/scripts/sync_release.py propose

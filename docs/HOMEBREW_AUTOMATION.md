@@ -2,39 +2,32 @@
 
 This document provides instructions for integrating automated Homebrew formula updates into your release workflow.
 
-## Tap-owned release check (pilot)
+## Read-only release check
 
-[Check BranchBox release](../.github/workflows/sync-release.yml) polls the public
-`branchbox/branchbox` stable release daily after this workflow lands on main.
-For a delayed or disabled schedule, run **Actions → Check BranchBox release → Run workflow** on
-`main`, or use `gh workflow run sync-release.yml --ref main` in this tap. There are no source,
-version or ref inputs. A current version with matching hashes leaves the formula unchanged.
-A changed checksum at the same version, rollback, nonstable release, incomplete asset set or
-duplicate checksum stops the run for review.
+[Check BranchBox release](../.github/workflows/sync-release.yml) compares this tap with the latest
+public stable release of `branchbox/branchbox` daily at 07:23 UTC. If the schedule is delayed,
+choose **Actions → Check BranchBox release → Run workflow** on `main`, or run
+`gh workflow run sync-release.yml --repo branchbox/homebrew-tap --ref main`.
 
-For an update, the plan verifies all four archives against GitHub's digests and the published
-checksum manifest. It prints the diff and the candidate formula's SHA-256. The initiating run
-audits the same bytes and installs the Mac archives on Intel and Apple silicon. Manual and pilot
-PR runs also exercise these checks on a no-op. The plan uses the tap's read-only job token for
-GitHub release metadata. Downloads are public. Mac jobs reconstruct the planned formula from the
-version and four hashes, and verify its SHA-256 without repeating the API lookup. The optional
-writer reloads the stable release and refuses to submit a changed candidate.
+The check uses a read-only job token for fixed GitHub metadata requests and downloads public
+assets without credentials. It rejects rollbacks, same-version hash changes, draft or prerelease
+builds, missing or duplicate assets and checksum mismatches. It has no job that pushes changes,
+opens pull requests or modifies the source release workflow.
 
-**Default to manual review.** This pilot leaves the source release job and credentials in place.
-The tap currently disallows workflow-created PRs. Keep `BRANCHBOX_TAP_DRAFTS` unset. On a clean
-branch from current main, run `python3 -B .github/scripts/sync_release.py plan`. This writes only
-`Formula/branchbox.rb` when needed. Compare the diff and SHA-256 with the passing run, then open
-a regular reviewed PR containing that file alone. If an update branch or PR already exists,
-review it before doing anything else.
+The run summary shows the version, formula SHA-256 and whether an update is available.
+When an update is available, the plan verifies all four archives against GitHub's digests
+and the published checksum manifest. The plan shows the diff in its log. The Mac jobs
+reproduce the exact candidate in disposable checkouts, audit it and install it on Intel and
+Apple silicon. Manual runs and PRs touching this check exercise those steps even if the tap is
+current. An unchanged scheduled check skips archive downloads and Mac jobs.
 
-The optional draft job is limited to scheduled or manually dispatched main runs with
-`BRANCHBOX_TAP_DRAFTS=enabled`, and requires separate repository policy support. It uses only
-the tap's job token and creates a new versioned branch. It cannot replace an existing branch.
-A rejected PR request may leave a branch for manual review. The job never approves or merges.
-Token-created PRs can require approval to run downstream checks. Keep independent PR checks and
-branch rules intact. If unattended PR checks become essential, evaluate a tap-only GitHub App
-with short-lived contents and PR write access. Keep manual review until a real update proves the
-full path.
+### Apply a verified update
+
+1. Wait for the check to pass. Check for an existing formula PR before starting a new one.
+2. On a clean branch from the latest `main`, run `python3 -B .github/scripts/sync_release.py plan`.
+   This updates only the local `Formula/branchbox.rb` when needed.
+3. Compare the diff and SHA-256 with the passing run. If they differ, run the check again.
+4. Open a reviewed PR containing only the formula. Wait for the independent **Test Formula** checks.
 
 ## Existing source release workflow
 
