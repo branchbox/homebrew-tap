@@ -1,28 +1,28 @@
 class Branchbox < Formula
   desc "Parallel feature sandboxes for AI-assisted development"
   homepage "https://github.com/branchbox/branchbox"
-  version "0.13.4"
+  version "0.14.0"
   license "MIT"
 
   on_macos do
     on_intel do
       url "https://github.com/branchbox/branchbox/releases/download/v#{version}/branchbox-#{version}-x86_64-apple-darwin.tar.gz"
-      sha256 "9d5550c0763a1e44940eaca8efd379279a36bdde3944ebec0e416b545d310ce8"
+      sha256 "c048f115932005e4e5687160bdeed74bc2826e386f8f9a109d0066d366e77a43"
     end
     on_arm do
       url "https://github.com/branchbox/branchbox/releases/download/v#{version}/branchbox-#{version}-aarch64-apple-darwin.tar.gz"
-      sha256 "3446e7462b9a42724034695e3cb3163d263aa792a3d97acac95d155aa1c22392"
+      sha256 "af5d35f14543221556b5072ac634f52a9de70ed334c1ef0b545996ea43e260ad"
     end
   end
 
   on_linux do
     on_intel do
       url "https://github.com/branchbox/branchbox/releases/download/v#{version}/branchbox-#{version}-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "2ad796b53269c8af599a27ce508d2dcfda0772e91caba1b1b345229cfcd335eb"
+      sha256 "31611f744617b761c3ee050ac285a0e14a0dc2195922986a0337f9af4854606b"
     end
     on_arm do
       url "https://github.com/branchbox/branchbox/releases/download/v#{version}/branchbox-#{version}-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "de5a1d12d53f999c7e8841cc759bc6db81a5650dfc6ca3a6af5dcdac9c9d5847"
+      sha256 "5b78ae13323235df43bc212c771a77b61e4b31ad0f7790d3cf467fcb1c8771b0"
     end
   end
 
