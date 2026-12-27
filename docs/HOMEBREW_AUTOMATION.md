@@ -2,7 +2,34 @@
 
 This document provides instructions for integrating automated Homebrew formula updates into your release workflow.
 
-## Overview
+## Read-only release check
+
+[Check BranchBox release](../.github/workflows/sync-release.yml) compares this tap with the latest
+public stable release of `branchbox/branchbox` daily at 07:23 UTC. If the schedule is delayed,
+choose **Actions → Check BranchBox release → Run workflow** on `main`, or run
+`gh workflow run sync-release.yml --repo branchbox/homebrew-tap --ref main`.
+
+The check uses a read-only job token for fixed GitHub metadata requests and downloads public
+assets without credentials. It rejects rollbacks, same-version hash changes, draft or prerelease
+builds, missing or duplicate assets and checksum mismatches. It has no job that pushes changes,
+opens pull requests or modifies the source release workflow.
+
+The run summary shows the version, formula SHA-256 and whether an update is available.
+When an update is available, the plan verifies all four archives against GitHub's digests
+and the published checksum manifest. The plan shows the diff in its log. The Mac jobs
+reproduce the exact candidate in disposable checkouts, audit it and install it on Intel and
+Apple silicon. Manual runs and PRs touching this check exercise those steps even if the tap is
+current. An unchanged scheduled check skips archive downloads and Mac jobs.
+
+### Apply a verified update
+
+1. Wait for the check to pass. Check for an existing formula PR before starting a new one.
+2. On a clean branch from the latest `main`, run `python3 -B .github/scripts/sync_release.py plan`.
+   This updates only the local `Formula/branchbox.rb` when needed.
+3. Compare the diff and SHA-256 with the passing run. If they differ, run the check again.
+4. Open a reviewed PR containing only the formula. Wait for the independent **Test Formula** checks.
+
+## Existing source release workflow
 
 When you publish a new release, the workflow will automatically:
 1. Download the macOS binary checksums from GitHub Releases
